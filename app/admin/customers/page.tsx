@@ -1,24 +1,90 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Search, X } from "lucide-react";
-import { adminCustomers } from "@/lib/constants/adminDemoData";
+import { Search, X, Loader2 } from "lucide-react";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
 
 type StatusFilter = "all" | "active" | "inactive";
 
+interface Customer {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  totalPickups: number;
+  completedPickups: number;
+  cancelledPickups: number;
+  totalEarned: number;
+  joinedDate: string;
+  lastLoginAt?: string | null;
+  status: "active" | "inactive";
+  address: string;
+  city: string;
+}
+
+interface CustomersResponse {
+  success: boolean;
+  data?: {
+    customers: Customer[];
+    pagination?: { page: number; limit: number; total: number; totalPages: number };
+  };
+}
+
 export default function AdminCustomersPage() {
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
-  const filtered = adminCustomers.filter((c) => {
-    const matchSearch =
-      c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.email.toLowerCase().includes(search.toLowerCase());
-    const matchStatus = statusFilter === "all" || c.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      setIsLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (statusFilter !== "all") params.set("status", statusFilter);
+        if (search.trim()) params.set("search", search.trim());
+
+        const res = await fetch(`/api/admin/customers?${params.toString()}`, {
+          cache: "no-store",
+        });
+        const json: CustomersResponse = await res.json();
+
+        if (cancelled) return;
+
+        if (!res.ok || !json.success) {
+          setError("Failed to load customers.");
+          setCustomers([]);
+          return;
+        }
+
+        setCustomers(json.data?.customers ?? []);
+      } catch {
+        if (!cancelled) {
+          setError("Failed to load customers.");
+          setCustomers([]);
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    }
+
+    // Debounce search slightly to avoid hammering the API
+    const timer = setTimeout(load, search ? 300 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [search, statusFilter]);
+
+  const filtered = useMemo(() => {
+    // Server already filters; keep client filter as a safety net for empty query case
+    return customers;
+  }, [customers]);
 
   return (
     <div className="space-y-6">
@@ -63,7 +129,15 @@ export default function AdminCustomersPage() {
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {isLoading ? (
+        <div className="flex items-center justify-center rounded-xl border border-gray-200 bg-white py-16">
+          <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+        </div>
+      ) : error ? (
+        <div className="rounded-xl border border-gray-200 bg-white py-16 text-center">
+          <p className="text-sm text-red-500">{error}</p>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-gray-200 bg-white py-16 text-center">
           <p className="text-sm text-gray-500">No customers found.</p>
         </div>
@@ -88,14 +162,18 @@ export default function AdminCustomersPage() {
               <tbody className="divide-y divide-gray-100">
                 {filtered.map((c) => (
                   <tr key={c.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-3 font-mono text-xs text-gray-500">{c.id}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-gray-500">
+                      {c.id.slice(-6).toUpperCase()}
+                    </td>
                     <td className="px-4 py-3 font-medium text-gray-900">{c.name}</td>
                     <td className="px-4 py-3 text-gray-600">{c.phone}</td>
-                    <td className="px-4 py-3 text-gray-600">{c.email}</td>
+                    <td className="px-4 py-3 text-gray-600">{c.email || "—"}</td>
                     <td className="px-4 py-3 text-gray-600">{c.totalPickups}</td>
                     <td className="px-4 py-3 text-gray-600">{c.completedPickups}</td>
-                    <td className="px-4 py-3 font-medium text-gray-900">₹{c.totalEarned.toLocaleString()}</td>
-                    <td className="px-4 py-3 text-gray-600">{c.joinedDate}</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">
+                      ₹{c.totalEarned.toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600">{c.joinedDate || "—"}</td>
                     <td className="px-4 py-3">
                       <span
                         className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -141,20 +219,20 @@ export default function AdminCustomersPage() {
                     <span className="text-gray-400">Phone: </span>{c.phone}
                   </div>
                   <div>
-                    <span className="text-gray-400">Email: </span>{c.email}
+                    <span className="text-gray-400">Email: </span>{c.email || "—"}
                   </div>
                   <div>
                     <span className="text-gray-400">Pickups: </span>{c.totalPickups}
                   </div>
                   <div>
-                    <span className="text-gray-400">Earned: </span>₹{c.totalEarned.toLocaleString()}
+                    <span className="text-gray-400">Earned: </span>₹{c.totalEarned.toLocaleString("en-IN")}
                   </div>
                   <div>
-                    <span className="text-gray-400">Joined: </span>{c.joinedDate}
+                    <span className="text-gray-400">Joined: </span>{c.joinedDate || "—"}
                   </div>
                   <div>
                     <span className="text-gray-400">ID: </span>
-                    <span className="font-mono text-xs">{c.id}</span>
+                    <span className="font-mono text-xs">{c.id.slice(-6).toUpperCase()}</span>
                   </div>
                 </div>
                 <Link

@@ -17,11 +17,6 @@ import {
   Loader2,
 } from "lucide-react";
 import {
-  adminStats,
-  adminCollectors,
-  dashboardActivity,
-} from "@/lib/constants/adminDemoData";
-import {
   PICKUP_STATUS_LABELS,
   PICKUP_STATUS_COLORS,
   COLLECTOR_STATUS_LABELS,
@@ -77,57 +72,68 @@ interface ApiResponse {
   };
 }
 
-const statCards = [
-  {
-    label: "Total Pickups",
-    value: adminStats.totalPickups,
-    icon: Package,
-    color: "text-blue-600 bg-blue-100",
-  },
-  {
-    label: "Pending",
-    value: adminStats.pendingPickups,
-    icon: Clock,
-    color: "text-amber-600 bg-amber-100",
-  },
-  {
-    label: "Completed",
-    value: adminStats.completedPickups,
-    icon: CheckCircle2,
-    color: "text-emerald-600 bg-emerald-100",
-  },
-  {
-    label: "Active Collectors",
-    value: adminStats.activeCollectors,
-    icon: UserCheck,
-    color: "text-indigo-600 bg-indigo-100",
-  },
-  {
-    label: "Total Customers",
-    value: adminStats.totalCustomers,
-    icon: Users,
-    color: "text-purple-600 bg-purple-100",
-  },
-  {
-    label: "Today's Revenue",
-    value: `₹${adminStats.todayRevenue.toLocaleString("en-IN")}`,
-    icon: IndianRupee,
-    color: "text-emerald-600 bg-emerald-100",
-  },
-];
+interface DashboardStats {
+  totalPickups: number;
+  pendingPickups: number;
+  completedPickups: number;
+  activeCollectors: number;
+  totalCustomers: number;
+  todayRevenue: number;
+}
 
-const activityPills = [
-  { label: "Scheduled", value: dashboardActivity.scheduled, color: "bg-blue-500" },
-  { label: "Assigned", value: dashboardActivity.assigned, color: "bg-indigo-500" },
-  { label: "Accepted", value: dashboardActivity.accepted, color: "bg-yellow-500" },
-  { label: "On the Way", value: dashboardActivity.onTheWay, color: "bg-purple-500" },
-  { label: "Completed", value: dashboardActivity.completed, color: "bg-emerald-500" },
-  { label: "Cancelled", value: dashboardActivity.cancelled, color: "bg-red-500" },
-];
+interface DashboardActivity {
+  scheduled: number;
+  assigned: number;
+  accepted: number;
+  onTheWay: number;
+  completed: number;
+  cancelled: number;
+}
+
+interface DashboardCollector {
+  id: string;
+  name: string;
+  phone: string;
+  email: string;
+  collectorId?: string;
+  todayPickups: number;
+  completedToday: number;
+  totalCompleted: number;
+  status: "available" | "on_pickup" | "offline";
+  joinedDate: string;
+  rating: number;
+}
+
+interface StatsResponse {
+  success: boolean;
+  data?: {
+    stats: DashboardStats;
+    activity: DashboardActivity;
+    collectors: DashboardCollector[];
+  };
+}
+
+const emptyStats: DashboardStats = {
+  totalPickups: 0,
+  pendingPickups: 0,
+  completedPickups: 0,
+  activeCollectors: 0,
+  totalCustomers: 0,
+  todayRevenue: 0,
+};
+
+const emptyActivity: DashboardActivity = {
+  scheduled: 0,
+  assigned: 0,
+  accepted: 0,
+  onTheWay: 0,
+  completed: 0,
+  cancelled: 0,
+};
 
 const quickActions = [
   { label: "View Pickups", href: "/admin/pickups", icon: Package },
-  { label: "Add Collector", href: "#", icon: Plus },
+  { label: "Add Collector", href: "/admin/collectors", icon: Plus },
   { label: "Update Rates", href: "/admin/rates", icon: TrendingUp },
   { label: "View Reports", href: "/admin/reports", icon: FileText },
 ];
@@ -158,13 +164,18 @@ function getInitials(name: string): string {
 export default function AdminDashboardPage() {
   const [recentPickups, setRecentPickups] = useState<PickupData[]>([]);
   const [loadingPickups, setLoadingPickups] = useState(true);
+  const [stats, setStats] = useState<DashboardStats>(emptyStats);
+  const [activity, setActivity] = useState<DashboardActivity>(emptyActivity);
+  const [collectors, setCollectors] = useState<DashboardCollector[]>([]);
+  const [loadingStats, setLoadingStats] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
-    async function load() {
+
+    async function loadPickups() {
       setLoadingPickups(true);
       try {
-        const response = await fetch("/api/admin/pickups?limit=6");
+        const response = await fetch("/api/admin/pickups?limit=6", { cache: "no-store" });
         if (response.ok && !cancelled) {
           const data: ApiResponse = await response.json();
           if (data.success && data.data?.items) {
@@ -174,16 +185,86 @@ export default function AdminDashboardPage() {
       } catch {
         // Silently fail
       } finally {
-        if (!cancelled) {
-          setLoadingPickups(false);
-        }
+        if (!cancelled) setLoadingPickups(false);
       }
     }
-    load();
+
+    async function loadStats() {
+      setLoadingStats(true);
+      try {
+        const response = await fetch("/api/admin/stats", { cache: "no-store" });
+        if (response.ok && !cancelled) {
+          const data: StatsResponse = await response.json();
+          if (data.success && data.data) {
+            setStats(data.data.stats);
+            setActivity(data.data.activity);
+            setCollectors(data.data.collectors);
+          }
+        }
+      } catch {
+        // keep zeros
+      } finally {
+        if (!cancelled) setLoadingStats(false);
+      }
+    }
+
+    loadPickups();
+    loadStats();
+
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const statCards = [
+    {
+      label: "Total Pickups",
+      value: loadingStats ? "—" : stats.totalPickups,
+      icon: Package,
+      color: "text-blue-600 bg-blue-100",
+    },
+    {
+      label: "Pending",
+      value: loadingStats ? "—" : stats.pendingPickups,
+      icon: Clock,
+      color: "text-amber-600 bg-amber-100",
+    },
+    {
+      label: "Completed",
+      value: loadingStats ? "—" : stats.completedPickups,
+      icon: CheckCircle2,
+      color: "text-emerald-600 bg-emerald-100",
+    },
+    {
+      label: "Active Collectors",
+      value: loadingStats ? "—" : stats.activeCollectors,
+      icon: UserCheck,
+      color: "text-indigo-600 bg-indigo-100",
+    },
+    {
+      label: "Total Customers",
+      value: loadingStats ? "—" : stats.totalCustomers,
+      icon: Users,
+      color: "text-purple-600 bg-purple-100",
+    },
+    {
+      label: "Today's Revenue",
+      value: loadingStats
+        ? "—"
+        : `₹${stats.todayRevenue.toLocaleString("en-IN")}`,
+      icon: IndianRupee,
+      color: "text-emerald-600 bg-emerald-100",
+    },
+  ];
+
+  const activityPills = [
+    { label: "Scheduled", value: activity.scheduled, color: "bg-blue-500" },
+    { label: "Assigned", value: activity.assigned, color: "bg-indigo-500" },
+    { label: "Accepted", value: activity.accepted, color: "bg-yellow-500" },
+    { label: "On the Way", value: activity.onTheWay, color: "bg-purple-500" },
+    { label: "Completed", value: activity.completed, color: "bg-emerald-500" },
+    { label: "Cancelled", value: activity.cancelled, color: "bg-red-500" },
+  ];
 
   return (
     <div className="max-w-7xl mx-auto">
@@ -232,7 +313,9 @@ export default function AdminDashboardPage() {
                 className={`inline-block h-2.5 w-2.5 rounded-full ${pill.color}`}
               />
               <span className="text-gray-600">{pill.label}</span>
-              <span className="font-semibold text-gray-900">{pill.value}</span>
+              <span className="font-semibold text-gray-900">
+                {loadingStats ? "—" : pill.value}
+              </span>
             </div>
           ))}
         </div>
@@ -347,48 +430,58 @@ export default function AdminDashboardPage() {
 
       <section className="mt-10">
         <h2 className="text-lg font-semibold text-gray-900">Collector Status</h2>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {adminCollectors.map((collector) => (
-            <div
-              key={collector.id}
-              className="flex items-center gap-4 rounded-xl border border-gray-200 bg-white p-4"
-            >
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-700">
-                {getInitials(collector.name)}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-gray-900 truncate">
-                    {collector.name}
-                  </span>
-                  <AdminStatusBadge
-                    status={collector.status}
-                    colors={COLLECTOR_STATUS_COLORS}
-                    labels={COLLECTOR_STATUS_LABELS}
-                  />
+        {loadingStats ? (
+          <div className="mt-4 flex items-center justify-center py-8">
+            <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+          </div>
+        ) : collectors.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-gray-200 bg-white p-8 text-center">
+            <p className="text-sm text-gray-500">No active collectors yet.</p>
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {collectors.map((collector) => (
+              <div
+                key={collector.id}
+                className="flex items-center gap-4 rounded-xl border border-gray-200 bg-white p-4"
+              >
+                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-700">
+                  {getInitials(collector.name)}
                 </div>
-                <div className="mt-1 flex gap-4 text-sm text-gray-500">
-                  <span>
-                    Today:{" "}
-                    <span className="font-medium text-gray-700">
-                      {collector.todayPickups}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-gray-900 truncate">
+                      {collector.name}
                     </span>
-                  </span>
-                  <span>
-                    Done:{" "}
-                    <span className="font-medium text-gray-700">
-                      {collector.completedToday}
+                    <AdminStatusBadge
+                      status={collector.status}
+                      colors={COLLECTOR_STATUS_COLORS}
+                      labels={COLLECTOR_STATUS_LABELS}
+                    />
+                  </div>
+                  <div className="mt-1 flex gap-4 text-sm text-gray-500">
+                    <span>
+                      Today:{" "}
+                      <span className="font-medium text-gray-700">
+                        {collector.todayPickups}
+                      </span>
                     </span>
-                  </span>
+                    <span>
+                      Done:{" "}
+                      <span className="font-medium text-gray-700">
+                        {collector.completedToday}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 text-sm text-gray-500">
+                  <Star className="h-3.5 w-3.5 text-gray-300" />
+                  <span className="font-medium">{collector.totalCompleted}</span>
                 </div>
               </div>
-              <div className="flex items-center gap-1 text-sm text-amber-600">
-                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                <span className="font-medium">{collector.rating}</span>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="mt-10 pb-24">

@@ -3,8 +3,9 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Menu, Search, Bell } from "lucide-react";
-import { adminUser, adminNotifications } from "@/lib/constants/adminDemoData";
+import { adminUser } from "@/lib/constants/adminDemoData";
 import { getGreeting } from "@/lib/utils/greeting";
+import { useUnreadNotificationCount } from "@/hooks/useUnreadNotifications";
 
 const initials = adminUser.name
   .split(" ")
@@ -16,7 +17,7 @@ interface AdminHeaderProps {
 }
 
 export default function AdminHeader({ onMenuClick }: AdminHeaderProps) {
-  const unreadCount = adminNotifications.filter((n) => !n.read).length;
+  const unreadCount = useUnreadNotificationCount("admin");
 
   // Greeting depends on IST and can flip past midnight — resolve after
   // mount so server-rendered markup never disagrees with the client.
@@ -61,7 +62,7 @@ export default function AdminHeader({ onMenuClick }: AdminHeaderProps) {
           <Bell className="h-5 w-5" />
           {unreadCount > 0 && (
             <span className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white">
-              {unreadCount}
+              {unreadCount > 99 ? "99+" : unreadCount}
             </span>
           )}
         </Link>

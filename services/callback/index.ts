@@ -3,6 +3,7 @@ import connectDB from "@/lib/db/mongoose";
 import { ApiError } from "@/lib/utils/api-error";
 import CallbackRequest from "@/models/CallbackRequest";
 import Counter from "@/models/Counter";
+import { createNotificationsForAdmins } from "@/services/notification";
 import type {
   CallbackReason,
   CallbackStatus,
@@ -87,6 +88,21 @@ export async function createCallbackRequest(
     user:
       userId && mongoose.Types.ObjectId.isValid(userId) ? userId : undefined,
   });
+
+  // Bell notification for every admin — never blocks the public form submit.
+  try {
+    await createNotificationsForAdmins({
+      type: "system",
+      title: "New Call Request",
+      message: `${created.name} requested a callback (${created.requestId}).`,
+      metadata: { callbackId: created.requestId },
+    });
+  } catch (error) {
+    console.error(
+      `Failed to create admin notification for callback ${created.requestId}:`,
+      error
+    );
+  }
 
   return serialize(created.toObject());
 }

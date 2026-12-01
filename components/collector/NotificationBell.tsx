@@ -9,7 +9,7 @@ interface NotificationBellProps {
 }
 
 export default function NotificationBell({ className }: NotificationBellProps) {
-  const unreadCount = useUnreadNotificationCount();
+  const unreadCount = useUnreadNotificationCount("collector");
 
   return (
     <Link

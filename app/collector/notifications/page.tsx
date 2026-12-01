@@ -79,7 +79,7 @@ export default function NotificationsPage() {
       if (!res.ok) throw new Error("Failed to mark as read");
 
       // Recalculate the header bell badge from the database.
-      notifyNotificationsUpdated();
+      notifyNotificationsUpdated("collector");
 
       // Pickup assignment notifications open the assigned pickup.
       if (notification.pickupId) {

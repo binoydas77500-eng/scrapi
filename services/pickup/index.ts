@@ -8,7 +8,7 @@ import { ApiError } from "@/lib/utils/api-error";
 import type { CreatePickupInput } from "@/lib/validations/pickup";
 import { getActiveRateBySubcategory } from "@/services/rate";
 import { resolvePickupSubcategory } from "@/services/category";
-import { createNotification } from "@/services/notification";
+import { createNotification, createNotificationsForAdmins } from "@/services/notification";
 import {
   markNewPickupUnseenForAdmins,
   markNewPickupUnseenForCollector,
@@ -271,6 +271,22 @@ export async function createPickup(
   } catch (error) {
     console.error(
       `Failed to record unseen pickup for admins on ${pickup.pickupId}:`,
+      error
+    );
+  }
+
+  // Bell notification for every admin so the header badge tracks real demand.
+  try {
+    const customerName = data.address.fullName || "A customer";
+    await createNotificationsForAdmins({
+      type: "pickup_created",
+      title: "New Pickup Scheduled",
+      message: `${customerName} scheduled pickup ${pickupId} for ${dateKey}.`,
+      metadata: { pickupId },
+    });
+  } catch (error) {
+    console.error(
+      `Failed to create admin notifications for ${pickup.pickupId}:`,
       error
     );
   }

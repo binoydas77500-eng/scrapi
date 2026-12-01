@@ -127,6 +127,7 @@ export interface AdminNotification {
   time: string;
   read: boolean;
   type: "pickup" | "payment" | "collector" | "system";
+  pickupId?: string;
 }
 
 export interface AdminStats {

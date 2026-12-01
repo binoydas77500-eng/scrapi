@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { Bell, Check, CheckCheck } from "lucide-react";
-import { adminNotifications } from "@/lib/constants/adminDemoData";
+import { useCallback, useState } from "react";
+import Link from "next/link";
+import { Bell, Check, CheckCheck, Loader2 } from "lucide-react";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
+import { notifyNotificationsUpdated } from "@/hooks/useUnreadNotifications";
 import type { AdminNotification } from "@/types/admin";
 
 const TYPE_COLORS: Record<AdminNotification["type"], string> = {
@@ -15,11 +16,43 @@ const TYPE_COLORS: Record<AdminNotification["type"], string> = {
 
 type TabFilter = "all" | "unread";
 
+interface NotificationsResponse {
+  success: boolean;
+  message?: string;
+  data?: {
+    items: AdminNotification[];
+    unreadCount: number;
+  };
+}
+
 export default function AdminNotificationsPage() {
-  const [notifications, setNotifications] = useState<AdminNotification[]>(
-    adminNotifications
-  );
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<TabFilter>("all");
+  const [isMarkingAll, setIsMarkingAll] = useState(false);
+
+  const load = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/notifications", {
+        cache: "no-store",
+      });
+      const json: NotificationsResponse = await res.json();
+      if (!res.ok || !json.success) {
+        setError(json.message || "Failed to load notifications.");
+        setNotifications([]);
+        return;
+      }
+      setNotifications(json.data?.items ?? []);
+    } catch {
+      setError("Failed to load notifications.");
+      setNotifications([]);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -27,24 +60,58 @@ export default function AdminNotificationsPage() {
     tab === "unread" ? !n.read : true
   );
 
-  const markAsRead = (id: string) => {
+  const markAsRead = async (id: string) => {
+    const previous = notifications;
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, read: true } : n))
     );
+
+    try {
+      const res = await fetch("/api/admin/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error("mark-read failed");
+      notifyNotificationsUpdated("admin");
+    } catch {
+      setNotifications(previous);
+    }
   };
 
-  const markAllRead = () => {
+  const markAllRead = async () => {
+    if (isMarkingAll) return;
+    const previous = notifications;
+    setIsMarkingAll(true);
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+
+    try {
+      const res = await fetch("/api/admin/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: true }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error("mark-all failed");
+      notifyNotificationsUpdated("admin");
+    } catch {
+      setNotifications(previous);
+    } finally {
+      setIsMarkingAll(false);
+    }
   };
 
   const formatTime = (time: string) => {
     const date = new Date(time);
+    if (Number.isNaN(date.getTime())) return "";
     const now = new Date();
     const diffMs = now.getTime() - date.getTime();
     const diffMins = Math.floor(diffMs / 60000);
     const diffHours = Math.floor(diffMs / 3600000);
     const diffDays = Math.floor(diffMs / 86400000);
 
+    if (diffMins < 1) return "just now";
     if (diffMins < 60) return `${diffMins}m ago`;
     if (diffHours < 24) return `${diffHours}h ago`;
     if (diffDays < 7) return `${diffDays}d ago`;
@@ -64,9 +131,14 @@ export default function AdminNotificationsPage() {
           unreadCount > 0 ? (
             <button
               onClick={markAllRead}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700"
+              disabled={isMarkingAll}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
             >
-              <CheckCheck className="h-4 w-4" />
+              {isMarkingAll ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CheckCheck className="h-4 w-4" />
+              )}
               Mark All Read
             </button>
           ) : undefined
@@ -94,7 +166,21 @@ export default function AdminNotificationsPage() {
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {isLoading ? (
+        <div className="flex items-center justify-center rounded-xl border border-gray-200 bg-white py-16">
+          <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+        </div>
+      ) : error ? (
+        <div className="rounded-xl border border-gray-200 bg-white py-16 text-center">
+          <p className="text-sm text-red-500">{error}</p>
+          <button
+            onClick={load}
+            className="mt-3 text-sm font-medium text-emerald-600 hover:underline"
+          >
+            Retry
+          </button>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="rounded-xl border border-gray-200 bg-white py-16 text-center">
           <Bell className="mx-auto h-12 w-12 text-gray-300" />
           <p className="mt-4 text-sm text-gray-500">
@@ -102,13 +188,23 @@ export default function AdminNotificationsPage() {
               ? "No unread notifications."
               : "No notifications."}
           </p>
+          {tab === "unread" && (
+            <button
+              onClick={() => setTab("all")}
+              className="mt-2 text-sm font-medium text-emerald-600 hover:underline"
+            >
+              View all
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-2">
           {filtered.map((n) => (
             <button
               key={n.id}
-              onClick={() => markAsRead(n.id)}
+              onClick={() => {
+                if (!n.read) void markAsRead(n.id);
+              }}
               className={`w-full text-left rounded-xl border p-4 transition ${
                 n.read
                   ? "border-gray-200 bg-white"
@@ -146,9 +242,18 @@ export default function AdminNotificationsPage() {
                   >
                     {n.message}
                   </p>
-                  <p className="mt-2 text-xs text-gray-400">
-                    {formatTime(n.time)}
-                  </p>
+                  <div className="mt-2 flex items-center gap-3 text-xs text-gray-400">
+                    <span>{formatTime(n.time)}</span>
+                    {n.pickupId && (
+                      <Link
+                        href={`/admin/pickups?search=${encodeURIComponent(n.pickupId)}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="font-medium text-emerald-600 hover:underline"
+                      >
+                        View pickup
+                      </Link>
+                    )}
+                  </div>
                 </div>
               </div>
             </button>

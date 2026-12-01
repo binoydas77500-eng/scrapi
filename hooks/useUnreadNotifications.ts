@@ -4,111 +4,167 @@ import { useEffect, useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 
 /**
- * Lightweight shared unread-notification count store.
+ * Lightweight shared unread-notification count store (admin + collector).
  *
- * - Single fetch shared by every subscriber (header bell, mobile bell).
- * - Refreshed on: mount, collector navigation, tab visibility, and after a
+ * - Single fetch shared by every subscriber of a scope.
+ * - Refreshed on: mount, navigation, tab visibility, and after a
  *   notification is marked read (NOTIFICATIONS_UPDATED_EVENT).
  * - No polling loops, no WebSockets/SSE, no hardcoded counts.
  */
 
+export type NotificationScope = "admin" | "collector";
+
 export const NOTIFICATIONS_UPDATED_EVENT = "scrapwala:notifications-updated";
 
-let unreadCount = 0;
-let listenerCount = 0;
-let inFlight: Promise<void> | null = null;
-const listeners = new Set<() => void>();
+const ENDPOINTS: Record<NotificationScope, string> = {
+  admin: "/api/admin/notifications",
+  collector: "/api/collector/notifications",
+};
 
-function emit() {
-  listeners.forEach((listener) => listener());
+interface ScopeStore {
+  count: number;
+  listenerCount: number;
+  inFlight: Promise<void> | null;
+  listeners: Set<() => void>;
 }
 
-function setCount(next: number) {
-  if (next !== unreadCount) {
-    unreadCount = next;
-    emit();
+function createScopeStore(): ScopeStore {
+  return {
+    count: 0,
+    listenerCount: 0,
+    inFlight: null,
+    listeners: new Set(),
+  };
+}
+
+const stores: Record<NotificationScope, ScopeStore> = {
+  admin: createScopeStore(),
+  collector: createScopeStore(),
+};
+
+function emit(scope: NotificationScope): void {
+  [...stores[scope].listeners].forEach((listener) => listener());
+}
+
+function setCount(scope: NotificationScope, next: number): void {
+  const store = stores[scope];
+  if (next !== store.count) {
+    store.count = next;
+    emit(scope);
   }
 }
 
-async function fetchUnreadCount(): Promise<void> {
-  if (inFlight) return inFlight;
+async function fetchUnreadCount(scope: NotificationScope): Promise<void> {
+  const store = stores[scope];
+  if (store.inFlight) return store.inFlight;
 
-  inFlight = (async () => {
+  store.inFlight = (async () => {
     try {
-      const res = await fetch("/api/collector/notifications", {
-        cache: "no-store",
-      });
+      const res = await fetch(ENDPOINTS[scope], { cache: "no-store" });
       const data = await res.json();
       if (
         res.ok &&
         data?.success &&
         typeof data?.data?.unreadCount === "number"
       ) {
-        setCount(data.data.unreadCount);
+        setCount(scope, data.data.unreadCount);
       }
     } catch {
       // Non-critical UI: keep the previous value on network failure.
     } finally {
-      inFlight = null;
+      store.inFlight = null;
     }
   })();
 
-  return inFlight;
+  return store.inFlight;
 }
 
-/** Refetch the unread count from the database. */
-export function refreshUnreadCount(): Promise<void> {
-  return fetchUnreadCount();
+/** Refetch the unread count for a scope (defaults to collector). */
+export function refreshUnreadCount(
+  scope: NotificationScope = "collector"
+): Promise<void> {
+  return fetchUnreadCount(scope);
 }
 
 /** Notify the bell that notification read state changed. */
-export function notifyNotificationsUpdated(): void {
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(new Event(NOTIFICATIONS_UPDATED_EVENT));
-  }
+export function notifyNotificationsUpdated(
+  scope?: NotificationScope
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(NOTIFICATIONS_UPDATED_EVENT, { detail: { scope } })
+  );
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  listenerCount += 1;
+function subscribe(
+  scope: NotificationScope,
+  listener: () => void
+): () => void {
+  const store = stores[scope];
+  store.listeners.add(listener);
+  store.listenerCount += 1;
   return () => {
-    listeners.delete(listener);
-    listenerCount -= 1;
-    // Leaving the collector area: clear state so a different account
-    // logged into the same tab never sees a stale badge.
-    if (listenerCount <= 0) {
-      listenerCount = 0;
-      unreadCount = 0;
+    store.listeners.delete(listener);
+    store.listenerCount -= 1;
+    // Leaving the area: clear state so a different account logged into the
+    // same tab never sees a stale badge.
+    if (store.listenerCount <= 0) {
+      store.listenerCount = 0;
+      store.count = 0;
     }
   };
 }
 
-function getSnapshot(): number {
-  return unreadCount;
+function getSnapshot(scope: NotificationScope): number {
+  return stores[scope].count;
 }
 
 function getServerSnapshot(): number {
   return 0;
 }
 
-export function useUnreadNotificationCount(): number {
+// Stable subscribe functions: React re-subscribes whenever the function
+// identity changes, and our cleanup resets the shared count on the last
+// unsubscribe — so an inline arrow here would wipe the count on every
+// update and keep the badge stuck at 0.
+const subscribeFns: Record<
+  NotificationScope,
+  (listener: () => void) => () => void
+> = {
+  admin: (listener) => subscribe("admin", listener),
+  collector: (listener) => subscribe("collector", listener),
+};
+
+export function useUnreadNotificationCount(
+  scope: NotificationScope = "collector"
+): number {
   const pathname = usePathname();
-  const count = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const count = useSyncExternalStore(
+    subscribeFns[scope],
+    () => getSnapshot(scope),
+    getServerSnapshot
+  );
 
-  // Fresh count on mount and whenever the collector navigates.
+  // Fresh count on mount and whenever the user navigates.
   useEffect(() => {
-    refreshUnreadCount();
-  }, [pathname]);
+    refreshUnreadCount(scope);
+  }, [scope, pathname]);
 
-  // Refresh when the collector returns to the tab, and after mark-read.
+  // Refresh when the user returns to the tab, and after mark-read.
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
-        refreshUnreadCount();
+        refreshUnreadCount(scope);
       }
     };
-    const onUpdated = () => {
-      refreshUnreadCount();
+    const onUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ scope?: NotificationScope }>)
+        .detail;
+      // Refresh this scope when the event targets it, or when no scope was
+      // specified (legacy callers refresh every active scope).
+      if (!detail?.scope || detail.scope === scope) {
+        refreshUnreadCount(scope);
+      }
     };
 
     document.addEventListener("visibilitychange", onVisibility);
@@ -118,7 +174,7 @@ export function useUnreadNotificationCount(): number {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onUpdated);
     };
-  }, []);
+  }, [scope]);
 
   return count;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Bell, Check, CheckCheck, Loader2 } from "lucide-react";
 import AdminPageHeader from "@/components/admin/AdminPageHeader";
@@ -25,6 +25,15 @@ interface NotificationsResponse {
   };
 }
 
+async function fetchNotifications(): Promise<NotificationsResponse> {
+  const res = await fetch("/api/admin/notifications", { cache: "no-store" });
+  const json = (await res.json()) as NotificationsResponse;
+  if (!res.ok || !json.success) {
+    throw new Error(json.message || "Failed to load notifications.");
+  }
+  return json;
+}
+
 export default function AdminNotificationsPage() {
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -32,22 +41,42 @@ export default function AdminNotificationsPage() {
   const [tab, setTab] = useState<TabFilter>("all");
   const [isMarkingAll, setIsMarkingAll] = useState(false);
 
+  // Initial load: setState only after await (never synchronously in the effect).
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const json = await fetchNotifications();
+        if (cancelled) return;
+        setNotifications(json.data?.items ?? []);
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        setError(
+          err instanceof Error ? err.message : "Failed to load notifications."
+        );
+        setNotifications([]);
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const load = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/admin/notifications", {
-        cache: "no-store",
-      });
-      const json: NotificationsResponse = await res.json();
-      if (!res.ok || !json.success) {
-        setError(json.message || "Failed to load notifications.");
-        setNotifications([]);
-        return;
-      }
+      const json = await fetchNotifications();
       setNotifications(json.data?.items ?? []);
-    } catch {
-      setError("Failed to load notifications.");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load notifications."
+      );
       setNotifications([]);
     } finally {
       setIsLoading(false);
@@ -174,7 +203,7 @@ export default function AdminNotificationsPage() {
         <div className="rounded-xl border border-gray-200 bg-white py-16 text-center">
           <p className="text-sm text-red-500">{error}</p>
           <button
-            onClick={load}
+            onClick={() => void load()}
             className="mt-3 text-sm font-medium text-emerald-600 hover:underline"
           >
             Retry
